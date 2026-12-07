@@ -52,7 +52,7 @@ const CFG = {
 const SHEETS = { CUST: '客人', ROOM: '訂房', CAR: '訂車', STAFF: '使用者', LOG: '紀錄', EVENT: '活動', AGENT: 'AGENT' };
 const HEADERS = {
   '客人': ['LINE userId', 'LINE名稱', '會員ID', '中文姓名', '英文姓名', '狀態', '加入時間', '最後訊息', '備註',
-          '登記狀態', '證件類型', '證件檔案', '登記時間', '綁定人', '綁定時間', '證件檔案ID', '通知訊息ID', '彈窗 userId', 'Casino Tier', '可訂房型', '後台備註', 'AGENT', '生日'],
+          '登記狀態', '證件類型', '證件檔案', '登記時間', '綁定人', '綁定時間', '證件檔案ID', '通知訊息ID', '彈窗 userId', 'Casino Tier', '可訂房型', '後台備註', 'AGENT', '生日', '國籍'],
   '訂房': ['編號', '狀態', '訂房代號', '會員ID', '中文姓名', '英文姓名', '樓', '房型', '入住日期', '退房日期', '晚數', '人數',
            '來源', '處理人', '建立時間', '確認時間', 'LINE userId', '通知訊息ID', '備註', '改自'],
   '訂車': ['編號', '狀態', '類型', '會員ID', '中文姓名', '英文姓名', '航班', '航班時間', '上車時間', '人數',
@@ -637,7 +637,7 @@ function mergePreMember_(uid, memberId, row, c) {
         const p = rows[i];
         if (p['會員ID'] !== memberId || p['LINE userId'] || p['登記狀態'] !== REG.PRE) continue;
         const upd = {};
-        ['AGENT', '可訂房型', 'Casino Tier', '後台備註', '中文姓名', '英文姓名', '生日'].forEach(function (h) { if (p[h] && !c[h]) { upd[h] = p[h]; c[h] = p[h]; } });
+        ['AGENT', '可訂房型', 'Casino Tier', '後台備註', '中文姓名', '英文姓名', '生日', '國籍'].forEach(function (h) { if (p[h] && !c[h]) { upd[h] = p[h]; c[h] = p[h]; } });
         if (Object.keys(upd).length) setCells_(SHEETS.CUST, row, upd);
         sheet_(SHEETS.CUST).deleteRow(i + 2);
         if (i + 2 < row) row--;
@@ -1035,6 +1035,44 @@ function importApply_(r, staffName) {
   return '✅ 鍵入完成' + (mem.added.length ? '\n👤 新增會員 ' + mem.added.length + ' 位' : '') + (mem.updated.length ? '\n👤 補上資料 ' + mem.updated.length + ' 位' : '') +
     (done.length ? '\n\n' + done.join('\n') : '') + (bad.length ? '\n\n⚠ 沒鍵入：\n' + bad.join('\n') : '') +
     '\n\n（沒有通知客人；客人綁定後查「我的預約」就看得到）';
+}
+
+/** 匯入飯店玩家名單：每行「會員ID|英文姓名|國籍|生日(YYYY-MM-DD)」。
+ *  已有的會員：英文姓名改成飯店的正式寫法、補上國籍和生日（中文姓名不動）；沒有的就新增。一次讀寫，幾百筆也很快 */
+function importPlayers_(text, staffName) {
+  let added = 0, updated = 0, renamed = [];
+  withLock_(function () {
+    const sh = sheet_(SHEETS.CUST), head = HEADERS[SHEETS.CUST], last = sh.getLastRow();
+    const col = function (h) { return head.indexOf(h); };
+    const vals = last >= 2 ? sh.getRange(2, 1, last - 1, head.length).getDisplayValues() : [];
+    const idx = {};
+    vals.forEach(function (v, i) { const id = String(v[col('會員ID')]).trim(); if (id) (idx[id] = idx[id] || []).push(i); });
+    const add = [];
+    String(text || '').split(/\r?\n/).forEach(function (line) {
+      const p = line.split('|').map(function (x) { return String(x || '').trim(); });
+      if (!/^\d{8}$/.test(p[0])) return;
+      const id = p[0], en = normEn_(p[1]), cc = p[2].toUpperCase(), bd = /^\d{4}-\d{2}-\d{2}$/.test(p[3]) ? p[3] : '';
+      if (idx[id]) {
+        let changed = false;
+        idx[id].forEach(function (i) {
+          const v = vals[i];
+          if (en && v[col('英文姓名')] !== en) { if (v[col('英文姓名')]) renamed.push(id + ' ' + v[col('英文姓名')] + ' → ' + en); v[col('英文姓名')] = en; changed = true; }
+          if (cc && v[col('國籍')] !== cc) { v[col('國籍')] = cc; changed = true; }
+          if (bd && v[col('生日')] !== bd) { v[col('生日')] = bd; changed = true; }
+        });
+        if (changed) updated++;
+        return;
+      }
+      const o = { '會員ID': id, '英文姓名': en, '國籍': cc, '生日': bd, '狀態': '未加入', '加入時間': now_(), '登記狀態': REG.PRE, '綁定人': staffName };
+      add.push(head.map(function (h) { return o[h] || ''; }));
+      idx[id] = [];
+      added++;
+    });
+    if (vals.length) sh.getRange(2, 1, vals.length, head.length).setNumberFormat('@').setValues(vals);
+    if (add.length) sh.getRange(sh.getLastRow() + 1, 1, add.length, head.length).setNumberFormat('@').setValues(add);
+  });
+  log_('會員管理', staffName + ' 匯入玩家名單：新增 ' + added + '、更新 ' + updated);
+  return { added: added, updated: updated, renamed: renamed };
 }
 
 /** 圖文選單（四格：訂房、訂車、我的會員、專屬公關），用 Messaging API 設成預設選單；在編輯器執行一次即可 */
@@ -2506,7 +2544,7 @@ function listCustomers_() {
       status: r['狀態'] || '好友', last: r['最後訊息'] || r['加入時間'] || '',
       regStatus: r['登記狀態'] || '', docType: r['證件類型'] || '', docUrl: r['證件檔案'] || '', regAt: r['登記時間'] || '',
       access: ACCESS[r['可訂房型']] ? r['可訂房型'] : DEFAULT_ACCESS, tier: r['Casino Tier'] || '', note: r['後台備註'] || '', agent: r['AGENT'] || '',
-      birthday: r['生日'] || '',
+      birthday: r['生日'] || '', nationality: r['國籍'] || '',
     };
   }).filter(function (c) { return c.uid && c.uid !== 'M:'; })
     .sort(function (a, b) { return a.last < b.last ? 1 : -1; });

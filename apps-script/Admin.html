@@ -645,6 +645,7 @@
           <div><span>Casino Tier</span>${esc(c.tier || 'Royal')}</div>
           <div><span>所屬 AGENT</span>${esc(c.agent || '-')}</div>
           <div><span>生日</span>${esc(c.birthday ? bdLabel(c.birthday) : '-')}</div>
+          <div><span>國籍</span>${esc(c.nationality || '-')}</div>
         </div>
         ${c.note ? `<div class="mnote">📝 ${esc(c.note)}</div>` : ''}
         <p class="hint">會員設定只有小魏可以修改。</p>
