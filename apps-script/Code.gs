@@ -902,6 +902,141 @@ function selfBind_(uid, mid, nameEn) {
   return r;
 }
 
+/* ============================================================
+ * 小幫手「隨便貼」：從 Teams／WhatsApp 複製整段文字，抓出會員、訂房、訂車 → 先預覽，按確認才鍵入
+ * ============================================================ */
+const IMP_SKIP = /[(（]\s*[×xX✗✘]\s*[)）]|❌|✗|✘|取消|cancel/i;
+const IMP_ROOMWORD = /豪華|豪华|大床|雙床|双床|套房|普通|房型|行程|連通|连通|同房|未知|接機|送機|接机|送机|航班|班機|人數|位/;
+function impDates_(line, defCi) {
+  const m = line.match(/((?:\d{4}[\/.])?\d{1,2}[\/.]\d{1,2})\s*[~～\-–—至到]\s*((?:\d{4}[\/.])?\d{1,2}(?:[\/.]\d{1,2})?)/);
+  if (!m) return null;
+  const ci = mdToYmd_(m[1]);
+  if (!ci) return null;
+  let to = m[2];
+  if (!/[\/.]/.test(to)) to = ci.slice(5, 7) + '/' + to;     // 11/27～30
+  const co = mdToYmd_(to, ci);
+  return co && co > ci ? { ci: ci, co: co } : null;
+}
+function impEnName_(line) {
+  let t = line.replace(/\d{8}/g, ' ').replace(/[(（][^)）]*[)）]/g, ' ')
+    .replace(/\b[SsOo][A-Za-z]{3}\b/g, function (w) { return codeToRoom_(w) ? ' ' : w; })
+    .replace(/\bR[A-Z0-9]{5}\b/g, ' ').replace(/[^A-Za-z ,.'-]/g, ' ').replace(/\s+/g, ' ').trim();
+  if (/^(SHARER|PATRON|MMID|ROOM|CHECK|HOTEL|TOWER|BILLING|TEAM|CASINO|TIER|SPECIAL|REQUEST|WAIVE|DEPOSIT|CONTACT|POST)\b/i.test(t)) return '';
+  const en = normEn_(t);
+  return /^[A-Z][A-Z'-]*( [A-Z][A-Z'-]*){1,4}$/.test(en) ? en : '';
+}
+function parseImport_(text) {
+  const lines = String(text || '').split(/\r?\n/).map(function (l) { return l.trim(); });
+  let defDates = null, defDay = '';
+  const blocks = [];
+  let cur = null;
+  lines.forEach(function (l) {
+    if (!l || /^[\-—–ㅡ_=*~～·.]{3,}$/.test(l.replace(/\s/g, ''))) { cur = null; return; }
+    const id = (l.match(/(?:^|\D)(\d{8})(?!\d)/) || [])[1];
+    // Teams Room Req 格式：Patron MMID : 80156276
+    if (/^Room Req\b/i.test(l) || (id && !(cur && cur.req && !cur.id))) { cur = { lines: [], id: id || '', req: /^Room Req\b/i.test(l) }; blocks.push(cur); }
+    if (!cur) {                                        // 標題行：⭐️11/27～30行程⭐️
+      const d = impDates_(l, null);
+      if (d) defDates = d;
+      const day = l.match(/(?:^|\D)(\d{1,2}[\/.]\d{1,2})(?!\s*[~～\-])/);
+      if (!d && day) defDay = mdToYmd_(day[1]);
+      return;
+    }
+    if (id && !cur.id) cur.id = id;
+    cur.lines.push(l);
+  });
+  const out = { members: [], rooms: [], cars: [], skipped: [], problems: [] };
+  const seen = {};
+  blocks.forEach(function (b) {
+    if (!b.id) return;
+    const all = b.lines.join('\n');
+    let en = '', zh = '';
+    b.lines.forEach(function (l) {
+      const pm = l.match(/^Patron\s*:\s*(.+)$/i);
+      if (!en) en = pm ? normEn_(pm[1]) : impEnName_(l);
+      if (!zh) { const z = l.replace(/[(（][^)）]*[)）]/g, ' ').match(/[㐀-鿿豈-﫿]{2,4}/g); if (z) zh = (z.filter(function (w) { return !IMP_ROOMWORD.test(w); })[0] || ''); }
+    });
+    const note = [];
+    (all.match(/[(（]([^)）]{1,30})[)）]/g) || []).forEach(function (x) { const t = x.slice(1, -1).trim(); if (!/^[×xX✗✘✅]$/.test(t)) note.push(t.replace(/连同房|連同房|连通房/, '連通房')); });
+    b.lines.forEach(function (l) { if (/^SHARER/i.test(l)) note.push(l.replace(/\s+/g, ' ')); });
+    if (!seen[b.id]) { seen[b.id] = 1; out.members.push({ id: b.id, en: en, zh: zh }); }
+    const label = b.id + (en ? ' ' + en : '');
+    // 訂房
+    const rc = (all.match(/\b[SsOo][A-Za-z]{3}\b/g) || []).filter(function (w) { return codeToRoom_(w); })[0] ||
+      ((all.match(/Room Type\s*:\s*([A-Za-z]{4})/i) || [])[1] || '');
+    if (rc) {
+      const room = codeToRoom_(rc);
+      const tm = all.match(/Check-?\s*IN\s*:\s*(\d{4}[\/.]\d{1,2}[\/.]\d{1,2})[\s\S]*Check-?\s*OUT\s*:\s*(\d{4}[\/.]\d{1,2}[\/.]\d{1,2})/i);
+      const d = tm ? { ci: mdToYmd_(tm[1]), co: mdToYmd_(tm[2]) } : (impDates_(all) || defDates);
+      const code = ((all.match(/\bR(?!\d{4}\b)[A-Z0-9]{5}\b/) || [])[0] || '');
+      if (IMP_SKIP.test(all)) { out.skipped.push(label + ' ' + rc.toUpperCase() + (code ? ' ' + code : '') + '（標了取消／×）'); }
+      else if (!room || !d) { out.problems.push(label + '：' + (!room ? '房型看不懂' : '找不到日期')); }
+      else out.rooms.push({ memberId: b.id, nameEn: en, tower: room.tower, room: room.room, roomCode: rc.toUpperCase(), ci: d.ci, co: d.co,
+        nights: daysBetween_(d.ci, d.co), code: code, note: note.join('；') });
+    }
+    // 訂車
+    const type = /送機|送机|drop/i.test(all) ? '送機' : /接機|接机|pick/i.test(all) ? '接機' : '';
+    const fl = (all.match(/\b([A-Z]{2}|[A-Z]\d|\d[A-Z])\s?(\d{2,4})\b/) || []);
+    if (type && fl[0]) {
+      const day = (all.match(/(?:^|\D)(\d{1,2}[\/.]\d{1,2})(?!\d)/) || [])[1];
+      const ymd = day ? mdToYmd_(day) : defDay;
+      const times = all.match(/\b([01]?\d|2[0-3]):([0-5]\d)\b/g) || [];
+      const pax = parseInt((all.match(/(\d{1,2})\s*(?:位|人|pax)/i) || [])[1], 10) || 1;
+      if (IMP_SKIP.test(all)) out.skipped.push(label + ' ' + type + ' ' + fl[0] + '（標了取消／×）');
+      else if (!ymd || !times.length) out.problems.push(label + ' ' + type + '：' + (!ymd ? '找不到日期' : '找不到時間'));
+      else {
+        const ft = ymd + ' ' + ('0' + times[0]).slice(-5);
+        let pick = '';
+        if (type === '送機') pick = times[1] ? ymd + ' ' + ('0' + times[1]).slice(-5) : '';
+        out.cars.push({ memberId: b.id, nameEn: en, type: type, flight: (fl[1] + fl[2]).toUpperCase(), ftime: ft, pickup: pick, pax: pax,
+          done: /✅|已訂|已安排/.test(all), note: note.join('；') });
+      }
+    }
+  });
+  return out;
+}
+function importPreview_(r) {
+  const known = {};
+  readRows_(SHEETS.CUST).forEach(function (c) { if (c['會員ID']) known[c['會員ID']] = 1; });
+  const L = [];
+  const newM = r.members.filter(function (m) { return !known[m.id]; });
+  L.push('📥 我讀到這些，確認後才會鍵入：');
+  if (r.members.length) L.push('\n👤 會員 ' + r.members.length + ' 位' + (newM.length ? '（新的 ' + newM.length + ' 位）' : '（都已在名單）') +
+    '\n' + r.members.map(function (m) { return (known[m.id] ? '・' : '🆕') + m.id + ' ' + [m.zh, m.en].filter(Boolean).join(' '); }).join('\n'));
+  if (r.rooms.length) L.push('\n🏨 訂房 ' + r.rooms.length + ' 筆\n' + r.rooms.map(function (b) {
+    return '・' + b.memberId + ' ' + b.roomCode + ' ' + shortMD_(b.ci) + '~' + shortMD_(b.co) + ' ' + (b.code || '（沒有代號）') + (b.note ? '｜' + b.note : ''); }).join('\n'));
+  if (r.cars.length) L.push('\n🚗 訂車 ' + r.cars.length + ' 筆\n' + r.cars.map(function (c) {
+    return '・' + c.memberId + ' ' + c.type + ' ' + c.flight + ' ' + c.ftime.slice(5).replace('-', '/') + (c.pickup ? '（上車 ' + c.pickup.slice(11) + '）' : '') + ' ' + c.pax + '位' + (c.done ? '・已安排' : ''); }).join('\n'));
+  if (r.skipped.length) L.push('\n⏭ 略過\n' + r.skipped.join('\n'));
+  if (r.problems.length) L.push('\n⚠ 看不懂（不會鍵入）\n' + r.problems.join('\n'));
+  return L.join('\n');
+}
+function importApply_(r, staffName) {
+  const lines = r.members.filter(function (m) { return m.en || m.zh; }).map(function (m) { return [m.id, m.zh, m.en].filter(Boolean).join(' '); });
+  const mem = lines.length ? bulkAddMembers_(lines.join('\n'), '', staffName) : { added: [], updated: [] };
+  const done = [], bad = [];
+  r.rooms.forEach(function (b) {
+    const res = staffPreBook_(Object.assign({}, b, { via: '小幫手：', silent: true }), staffName);
+    (res.ok ? done : bad).push((res.ok ? res.id + ' ' : '') + b.memberId + ' ' + b.roomCode + ' ' + shortMD_(b.ci) + '~' + shortMD_(b.co) + (res.ok ? '' : '：' + res.msg));
+  });
+  const custs = readRows_(SHEETS.CUST);
+  r.cars.forEach(function (c) {
+    const cu = custs.filter(function (x) { return x['會員ID'] === c.memberId; }).sort(function (a, b) { return a['登記狀態'] === REG.BOUND ? -1 : 1; })[0] || {};
+    let id;
+    withLock_(function () {
+      id = nextId_('C');
+      appendText_(sheet_(SHEETS.CAR), [id, c.done ? ST.CAR_OK : ST.CAR_PENDING, c.type, c.memberId, cu['中文姓名'] || '', cu['英文姓名'] || c.nameEn || '',
+        c.flight, c.ftime, c.pickup, String(c.pax), '小幫手：' + staffName, c.done ? staffName : '', now_(), c.done ? now_() : '',
+        cu['登記狀態'] === REG.BOUND ? cu['LINE userId'] : '', '', c.note || '', '']);
+    });
+    done.push(id + ' ' + c.memberId + ' ' + c.type + ' ' + c.flight);
+  });
+  log_('小幫手匯入', staffName + '：會員 +' + mem.added.length + '、訂房／訂車 ' + done.length + ' 筆');
+  return '✅ 鍵入完成' + (mem.added.length ? '\n👤 新增會員 ' + mem.added.length + ' 位' : '') + (mem.updated.length ? '\n👤 補上資料 ' + mem.updated.length + ' 位' : '') +
+    (done.length ? '\n\n' + done.join('\n') : '') + (bad.length ? '\n\n⚠ 沒鍵入：\n' + bad.join('\n') : '') +
+    '\n\n（沒有通知客人；客人綁定後查「我的預約」就看得到）';
+}
+
 /** 圖文選單（四格：訂房、訂車、我的會員、專屬公關），用 Messaging API 設成預設選單；在編輯器執行一次即可 */
 function 設定圖文選單() {
   const liff = PropertiesService.getScriptProperties().getProperty('LIFF_ID');
@@ -1562,6 +1697,14 @@ function handleHelper_(ev) {
     }
     if (pb.a === 'rejectok') { reply([text_(rejectReg_(pb.u, pb.r, staff.name).msg)]); return; }
     if (pb.a === 'noop') { reply([text_('好的，沒有變更。')]); return; }
+    if (pb.a === 'impok') {
+      const st = loadState_('h', uid);
+      clearState_('h', uid);
+      if (!st || st.await !== 'imp') { reply([text_('這份資料已經過期了，請再貼一次。')]); return; }
+      reply([text_(importApply_(st.data, staff.name))]);
+      return;
+    }
+    if (pb.a === 'impno') { clearState_('h', uid); reply([text_('好的，沒有鍵入。')]); return; }
     if (pb.a === 'evskip') { clearState_('h', uid); reply([text_('好的，海報已上架（沒有名稱）。傳「活動清單」可以管理。')]); return; }
     if (pb.a === 'evlist') { clearState_('h', uid); reply([text_(eventListText_())]); return; }
     return;
@@ -1672,6 +1815,16 @@ function handleHelper_(ev) {
   if (/^(未來預訂|未來預定|所有預訂|所有預定|預訂清單)$/.test(txt)) { reply(futureBookingsMsgs_(todayYmd_())); return; }
   if (/^(生日|生日提醒|壽星|近期生日)$/.test(txt)) { reply([text_(birthdayUpcomingText_(todayYmd_()))]); return; }
   if (/^(明日提醒|訂車提醒|明天訂車)$/.test(txt)) { reply([text_(carReminder_(addDays_(todayYmd_(), 1)) || '明天入住、退房的客人都已經訂好車了 👍')]); return; }
+
+  // 隨便貼：有 8 位會員ID、又不是上面那些固定格式 → 先預覽
+  if (/(?:^|\D)\d{8}(?!\d)/.test(txt)) {
+    const imp = parseImport_(txt);
+    if (imp.rooms.length || imp.cars.length || imp.members.some(function (m) { return m.en || m.zh; })) {
+      saveState_('h', uid, { await: 'imp', data: imp });
+      reply([qrText_(importPreview_(imp).slice(0, 4800), [['✅ 確認鍵入', 'a=impok'], ['取消', 'a=impno']])]);
+      return;
+    }
+  }
 
   // 4) 只有一筆待處理時，直接回覆也可以
   const pend = pendingItems_();
@@ -1982,7 +2135,7 @@ function pendingList_(withHelp) {
   const regs = pendingRegs_();
   const msgs = [];
   if (withHelp) {
-    msgs.push(text_('使用方式：\n・會員登記：按「輸入會員卡號綁定」，或長按通知回覆卡號\n・訂房：按通知上的「輸入訂房代號」，或回覆「R0012 訂房代號」\n・訂車：按「已訂好車」，或長按通知回覆「已經訂好了」\n・先建立訂房：傳「80060456 SSNK 11/27~11/30 訂房代號」（代號可省略），客人綁定後自動帶入\n・活動海報：直接傳圖片，傳「活動清單」管理\n・每天 12:00 通知今天入住、21:00 提醒明天還沒訂的車；也可以傳「今日入住」「明日提醒」隨時查\n・會員生日前一個月 12:00 會提醒；傳「生日」看接下來 60 天的壽星\n・傳「未來預訂」列出所有還沒退房的訂房\n・新增會員：傳「80018959 TAI, CHIN MAN」（可多行，一行一位）\n・傳「待處理」查看所有待處理'));
+    msgs.push(text_('使用方式：\n・會員登記：按「輸入會員卡號綁定」，或長按通知回覆卡號\n・訂房：按通知上的「輸入訂房代號」，或回覆「R0012 訂房代號」\n・訂車：按「已訂好車」，或長按通知回覆「已經訂好了」\n・先建立訂房：傳「80060456 SSNK 11/27~11/30 訂房代號」（代號可省略），客人綁定後自動帶入\n・活動海報：直接傳圖片，傳「活動清單」管理\n・每天 12:00 通知今天入住、21:00 提醒明天還沒訂的車；也可以傳「今日入住」「明日提醒」隨時查\n・會員生日前一個月 12:00 會提醒；傳「生日」看接下來 60 天的壽星\n・傳「未來預訂」列出所有還沒退房的訂房\n・新增會員：傳「80018959 TAI, CHIN MAN」（可多行，一行一位）\n・整段貼上：從 Teams／WhatsApp 複製的行程直接貼，小幫手會整理好給你確認再鍵入\n・傳「待處理」查看所有待處理'));
   }
   if (!p.rooms.length && !p.cars.length && !regs.length) { msgs.push(text_('目前沒有待處理的事項 👍')); return msgs; }
   const bubbles = regs.map(staffRegBubble_)
