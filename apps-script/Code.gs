@@ -1864,14 +1864,14 @@ function handleStaffAnswer_(kind, id, txt, staffName) {
  * 預先建立訂房（客人還沒綁定也可以，綁定時自動帶進「我的預約」）
  * 格式：會員ID 房型代號 入住~退房 [訂房代號]，例如「80060456 SSNK 11/27~11/30 RCA950」
  * ============================================================ */
-const ROOM_ALIASES = { ODVT: 'ODNT', ODVK: 'ODNK', SDVT: 'SDNT', SDVK: 'SDNK' };   // 飯店系統另一種寫法
+const ROOM_ALIASES = { ODVT: 'ODNT', ODVK: 'ODNK', SDVT: 'SDNT', SDVK: 'SDNK',   // 飯店系統另一種寫法
+  SDOK: 'SDNK', SDOT: 'SDNT', FDOK: 'FDNK', FDOT: 'FDNT' };                     // 商務房當一般豪華房   // 飯店系統另一種寫法
 /** 飯店房型表上的其他代號（客人自己訂房看不到，只給小魏／小幫手登記用） */
 const EXTRA_ROOMS = {
-  SDAK: ['輝映樓', '無障礙大床房'], SDOK: ['輝映樓', '商務豪華大床房'], SDOT: ['輝映樓', '商務豪華雙床房'],
-  ODAK: ['海洋樓', '無障礙大床房'],
-  FDAK: ['森林樓', '無障礙大床房'], FDOK: ['森林樓', '商務豪華大床房'], FDNK: ['森林樓', '豪華大床房'], FDVK: ['森林樓', '湖景豪華大床房'],
-  FDOT: ['森林樓', '商務豪華雙床房'], FDNT: ['森林樓', '豪華雙床房'], FDVT: ['森林樓', '湖景豪華雙床房'], FFDT: ['森林樓', '家庭豪華雙床房'],
-  FSNK: ['森林樓', '森林套房特大床'],
+  SDAK: ['輝映樓', '無障礙大床房'], ODAK: ['海洋樓', '無障礙大床房'],
+  FDAK: ['翠林樓', '無障礙大床房'], FDNK: ['翠林樓', '豪華大床房'], FDVK: ['翠林樓', '湖景豪華大床房'],
+  FDNT: ['翠林樓', '豪華雙床房'], FDVT: ['翠林樓', '湖景豪華雙床房'], FFDT: ['翠林樓', '家庭豪華雙床房'],
+  FSNK: ['翠林樓', '翠林套房特大床'],
 };
 /** 客人可訂的房型＋飯店其他代號，依樓分組（給後台用） */
 function allRooms_() {
@@ -2701,7 +2701,7 @@ function staffCarBubble_(c, cust) {
 }
 
 /* ----- 給小幫手的 Room Req / Car Req 文字（格式照 Teams 貼文） ----- */
-function towerCode_(tower) { return /海洋|OCEAN/i.test(tower) ? 'OCEAN' : /森林|FOREST/i.test(tower) ? 'FOREST' : 'SUN'; }
+function towerCode_(tower) { return /海洋|OCEAN/i.test(tower) ? 'OCEAN' : /翠林|森林|FOREST/i.test(tower) ? 'FOREST' : 'SUN'; }
 function roomCode_(tower, room) {
   const ex = Object.keys(EXTRA_ROOMS).filter(function (k) { return EXTRA_ROOMS[k][0] === tower && EXTRA_ROOMS[k][1] === room; })[0];
   if (ex) return ex;
