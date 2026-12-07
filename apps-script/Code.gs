@@ -919,7 +919,7 @@ function impDates_(line, defCi) {
 }
 function impEnName_(line) {
   let t = line.replace(/\d{8}/g, ' ').replace(/[(（][^)）]*[)）]/g, ' ')
-    .replace(/\b[SsOo][A-Za-z]{3}\b/g, function (w) { return codeToRoom_(w) ? ' ' : w; })
+    .replace(/\b[SsOoFf][A-Za-z]{3}\b/g, function (w) { return codeToRoom_(w) ? ' ' : w; })
     .replace(/\bR[A-Z0-9]{5}\b/g, ' ').replace(/[^A-Za-z ,.'-]/g, ' ').replace(/\s+/g, ' ').trim();
   if (/^(SHARER|PATRON|MMID|ROOM|CHECK|HOTEL|TOWER|BILLING|TEAM|CASINO|TIER|SPECIAL|REQUEST|WAIVE|DEPOSIT|CONTACT|POST)\b/i.test(t)) return '';
   const en = normEn_(t);
@@ -962,7 +962,7 @@ function parseImport_(text) {
     if (!seen[b.id]) { seen[b.id] = 1; out.members.push({ id: b.id, en: en, zh: zh }); }
     const label = b.id + (en ? ' ' + en : '');
     // 訂房
-    const rc = (all.match(/\b[SsOo][A-Za-z]{3}\b/g) || []).filter(function (w) { return codeToRoom_(w); })[0] ||
+    const rc = (all.match(/\b[SsOoFf][A-Za-z]{3}\b/g) || []).filter(function (w) { return codeToRoom_(w); })[0] ||
       ((all.match(/Room Type\s*:\s*([A-Za-z]{4})/i) || [])[1] || '');
     if (rc) {
       const room = codeToRoom_(rc);
@@ -1865,9 +1865,28 @@ function handleStaffAnswer_(kind, id, txt, staffName) {
  * 格式：會員ID 房型代號 入住~退房 [訂房代號]，例如「80060456 SSNK 11/27~11/30 RCA950」
  * ============================================================ */
 const ROOM_ALIASES = { ODVT: 'ODNT', ODVK: 'ODNK', SDVT: 'SDNT', SDVK: 'SDNK' };   // 飯店系統另一種寫法
+/** 飯店房型表上的其他代號（客人自己訂房看不到，只給小魏／小幫手登記用） */
+const EXTRA_ROOMS = {
+  SDAK: ['輝映樓', '無障礙大床房'], SDOK: ['輝映樓', '商務豪華大床房'], SDOT: ['輝映樓', '商務豪華雙床房'],
+  ODAK: ['海洋樓', '無障礙大床房'],
+  FDAK: ['森林樓', '無障礙大床房'], FDOK: ['森林樓', '商務豪華大床房'], FDNK: ['森林樓', '豪華大床房'], FDVK: ['森林樓', '湖景豪華大床房'],
+  FDOT: ['森林樓', '商務豪華雙床房'], FDNT: ['森林樓', '豪華雙床房'], FDVT: ['森林樓', '湖景豪華雙床房'], FFDT: ['森林樓', '家庭豪華雙床房'],
+  FSNK: ['森林樓', '森林套房特大床'],
+};
+/** 客人可訂的房型＋飯店其他代號，依樓分組（給後台用） */
+function allRooms_() {
+  const out = {};
+  Object.keys(CFG.ROOMS).forEach(function (t) { out[t] = CFG.ROOMS[t].slice(); });
+  Object.keys(EXTRA_ROOMS).forEach(function (k) {
+    const t = EXTRA_ROOMS[k][0], r = EXTRA_ROOMS[k][1];
+    (out[t] = out[t] || []); if (out[t].indexOf(r) < 0) out[t].push(r);
+  });
+  return out;
+}
 function codeToRoom_(code) {
   code = String(code || '').toUpperCase();
   code = ROOM_ALIASES[code] || code;
+  if (EXTRA_ROOMS[code]) return { tower: EXTRA_ROOMS[code][0], room: EXTRA_ROOMS[code][1] };
   let hit = null;
   Object.keys(CFG.ROOMS).forEach(function (t) {
     CFG.ROOMS[t].forEach(function (r) { if (!hit && roomCode_(t, r) === code) hit = { tower: t, room: r }; });
@@ -1893,9 +1912,9 @@ function mdToYmd_(s, after) {
 
 function parsePreBooking_(txt) {
   // 也接受「會員ID 訂房代號 房型 日期」：80049239 RDD80B SDNK 11/23-11/25 → 換成標準順序
-  const alt = String(txt).trim().match(/^([A-Za-z0-9-]*\d[A-Za-z0-9-]*)\s+(\S{2,40})\s+([SsOo][A-Za-z]{3})\s+(\S+\s*[~～\-–—至到]\s*\S+)(\s+[\s\S]*)?$/);
+  const alt = String(txt).trim().match(/^([A-Za-z0-9-]*\d[A-Za-z0-9-]*)\s+(\S{2,40})\s+([SsOoFf][A-Za-z]{3})\s+(\S+\s*[~～\-–—至到]\s*\S+)(\s+[\s\S]*)?$/);
   if (alt && !codeToRoom_(alt[2]) && !/^\d{1,4}[\/.]/.test(alt[2])) txt = alt[1] + ' ' + alt[3] + ' ' + alt[4] + ' ' + alt[2] + (alt[5] || '');
-  const m = String(txt).trim().match(/^([A-Za-z0-9-]*\d[A-Za-z0-9-]*)\s+([SsOo][A-Za-z]{3})\s+((?:\d{4}[\/.])?\d{1,2}[\/.]\d{1,2})\s*[~～\-–—至到]\s*((?:\d{4}[\/.])?(?:\d{1,2}[\/.])?\d{1,2})(?:\s+(\S{2,40}))?(?:\s+([\s\S]{1,200}))?$/);
+  const m = String(txt).trim().match(/^([A-Za-z0-9-]*\d[A-Za-z0-9-]*)\s+([SsOoFf][A-Za-z]{3})\s+((?:\d{4}[\/.])?\d{1,2}[\/.]\d{1,2})\s*[~～\-–—至到]\s*((?:\d{4}[\/.])?(?:\d{1,2}[\/.])?\d{1,2})(?:\s+(\S{2,40}))?(?:\s+([\s\S]{1,200}))?$/);
   if (!m) return null;
   if (/^\d{1,2}$/.test(m[4])) m[4] = m[3].replace(/\d{1,2}$/, '') + m[4];   // 11/13~17 → 11/13~11/17
   const memberId = m[1].toUpperCase();
@@ -2298,7 +2317,7 @@ function apiInit(key) {
     rooms: listRows_(SHEETS.ROOM, rowToRoom_, 80),
     cars: listRows_(SHEETS.CAR, rowToCar_, 80),
     quota: safeQuota_(),
-    cfg: CFG,
+    cfg: Object.assign({}, CFG, { ALL_ROOMS: allRooms_() }),
     agents: listAgents_(),
   };
 }
@@ -2390,7 +2409,7 @@ function apiEditRoom(key, id, d) {
     if (!/^[A-Z0-9-]{3,30}$/.test(mid)) throw new Error('會員ID 格式不對。');
     const en = normEn_(d.nameEn || '');
     if (en && !/^[A-Z][A-Z '-]{1,59}$/.test(en)) throw new Error('英文姓名只能用英文字母。');
-    if (CFG.TOWERS.indexOf(d.tower) < 0 || (CFG.ROOMS[d.tower] || []).indexOf(d.room) < 0) throw new Error('請選擇樓和房型。');
+    if ((allRooms_()[d.tower] || []).indexOf(d.room) < 0) throw new Error('請選擇樓和房型。');
     if (!/^\d{4}-\d{2}-\d{2}$/.test(d.ci) || !/^\d{4}-\d{2}-\d{2}$/.test(d.co)) throw new Error('請填入住和退房日期。');
     const n = daysBetween_(d.ci, d.co);
     if (n < 1 || n > 60) throw new Error('退房日期要晚於入住日期。');
@@ -2682,8 +2701,10 @@ function staffCarBubble_(c, cust) {
 }
 
 /* ----- 給小幫手的 Room Req / Car Req 文字（格式照 Teams 貼文） ----- */
-function towerCode_(tower) { return /海洋|OCEAN/i.test(tower) ? 'OCEAN' : 'SUN'; }
+function towerCode_(tower) { return /海洋|OCEAN/i.test(tower) ? 'OCEAN' : /森林|FOREST/i.test(tower) ? 'FOREST' : 'SUN'; }
 function roomCode_(tower, room) {
+  const ex = Object.keys(EXTRA_ROOMS).filter(function (k) { return EXTRA_ROOMS[k][0] === tower && EXTRA_ROOMS[k][1] === room; })[0];
+  if (ex) return ex;
   const c = CFG.ROOM_CODES[room];
   return c ? (towerCode_(tower) === 'OCEAN' ? 'O' : 'S') + c : room;
 }
