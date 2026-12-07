@@ -904,6 +904,28 @@ function selfBind_(uid, mid, nameEn) {
   return r;
 }
 
+/** 圖文選單（四格：訂房、訂車、我的會員、專屬公關），用 Messaging API 設成預設選單；在編輯器執行一次即可 */
+function 設定圖文選單() {
+  const liff = PropertiesService.getScriptProperties().getProperty('LIFF_ID');
+  if (!liff) throw new Error('還沒設定 LIFF_ID');
+  const u = function (p) { return { type: 'uri', label: p, uri: 'https://liff.line.me/' + liff + '?p=' + p }; };
+  const area = function (x, y, action) { return { bounds: { x: x, y: y, width: 1250, height: 843 }, action: action }; };
+  const rm = lineFetch_('c', 'post', '/v2/bot/richmenu', {
+    size: { width: 2500, height: 1686 }, selected: true, name: 'INSPIRE 四格選單 ' + todayYmd_(), chatBarText: '選單',
+    areas: [area(0, 0, u('room')), area(1250, 0, u('car')), area(0, 843, u('reg')),
+      area(1250, 843, { type: 'message', label: '專屬公關', text: '認識小魏JOY' })],
+  });
+  const img = UrlFetchApp.fetch('https://inspirekorea.vercel.app/img/richmenu_v4.jpg?v=' + Date.now());
+  if (img.getResponseCode() !== 200) throw new Error('選單圖片下載失敗：' + img.getResponseCode());
+  const up = UrlFetchApp.fetch('https://api-data.line.me/v2/bot/richmenu/' + rm.richMenuId + '/content', {
+    method: 'post', contentType: 'image/jpeg', payload: img.getBlob().getBytes(), muteHttpExceptions: true,
+    headers: { Authorization: 'Bearer ' + token_('c') } });
+  if (up.getResponseCode() !== 200) throw new Error('選單圖片上傳失敗：' + up.getContentText());
+  lineFetch_('c', 'post', '/v2/bot/user/all/richmenu/' + rm.richMenuId);
+  Logger.log('✅ 新的圖文選單已上線：' + rm.richMenuId);
+  log_('圖文選單', '設定四格選單 ' + rm.richMenuId);
+}
+
 /** 照片不清楚等，請客人重新上傳 */
 function rejectReg_(uid, reason, staffName) {
   const found = findRow_(SHEETS.CUST, 'LINE userId', uid);
