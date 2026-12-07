@@ -170,6 +170,11 @@
   .toast{position:fixed;left:50%;top:14px;transform:translate(-50%,-160%);transition:transform .25s;z-index:30;background:var(--ink);color:#fff;padding:11px 16px;border-radius:12px;font-size:14px;max-width:92vw}
   .toast.on{transform:translate(-50%,0)}
   .demo{background:#FFF4D6;color:#7A5600;font-size:12px;text-align:center;padding:6px}
+  .hub{display:grid;grid-template-columns:1fr 1fr;gap:10px;margin-top:12px}
+  .hub button{display:flex;flex-direction:column;align-items:flex-start;gap:2px;padding:14px;border:1px solid var(--line);border-radius:14px;background:#fff;text-align:left;cursor:pointer;font:inherit;color:inherit}
+  .hub button span{font-size:22px}
+  .hub button b{font-size:15px;margin-top:4px}
+  .hub button small{color:var(--mute);font-size:12px}
 </style>
 </head>
 <body>
@@ -182,6 +187,7 @@
       <div class="me" id="me"></div>
     </div>
     <nav class="tabs" id="tabs">
+      <button class="tab" data-go="reg">我的會員</button>
       <button class="tab" data-go="my">我的預約</button>
       <button class="tab" data-go="room">訂房</button>
       <button class="tab" data-go="car">訂車</button>
@@ -296,7 +302,7 @@
   function applyMe(r) {
     S.me = r; S.cfg = r.cfg;
     const p = r.profile;
-    $('me').innerHTML = p.registered ? `${esc(p.nameZh)}<br>會員 ${esc(p.memberId)}<br><button id="editReg">會員資料</button>`
+    $('me').innerHTML = p.registered ? `${esc(p.nameZh)}<br>會員 ${esc(p.memberId)}`
       : waitingReg() ? `${esc(p.nameZh)}<br>${p.regStatus === '辦卡中' ? '會員卡辦理中' : '會員卡綁定中'}` : '';
     const e = $('editReg'); if (e) e.onclick = () => go('reg');
   }
@@ -311,7 +317,7 @@
     $('top').hidden = false;
     $('tabs').hidden = page === 'reg' && !S.me.profile.registered && !waitingReg();
     document.querySelectorAll('.tab').forEach(t => t.classList.toggle('on', t.dataset.go === page));
-    $('title').textContent = { my: '我的預約', room: '訂房', car: '訂車（接送機）', reg: S.me.profile.registered ? '會員資料' : '會員登記' }[page];
+    $('title').textContent = { my: '我的預約', room: '訂房', car: '訂車（接送機）', reg: S.me.profile.registered ? '我的會員' : '會員登記' }[page];
     window.scrollTo(0, 0);
     if (!S.me.profile.registered && (page === 'room' || page === 'car')) { renderWaiting(); return; }
     ({ my: renderMy, room: renderRoom, car: renderCar, reg: renderReg })[page](opts);
@@ -369,7 +375,14 @@
           <div class="num">${esc(p.memberId)}</div>
           <div class="nm">${esc(p.nameEn)}　${esc(p.nameZh)}</div>
         </div>
-        <p class="sub" style="margin:14px 0 0">會員卡已綁定這個 LINE 帳號。資料要修改，請直接在聊天室傳訊息給小魏。</p></div>`;
+        <p class="sub" style="margin:14px 0 0">會員卡已綁定這個 LINE 帳號。資料要修改，請直接在聊天室傳訊息給小魏。</p></div>
+        <div class="hub">
+          <button data-to="my" data-mode="now"><span>📋</span><b>當前預約</b><small>${splitBookings().now.length} 筆</small></button>
+          <button data-to="my" data-mode="past"><span>🗂</span><b>過去預約</b><small>${splitBookings().past.length} 筆</small></button>
+          <button data-to="room"><span>🏨</span><b>訂房</b><small>輝映樓・海洋樓</small></button>
+          <button data-to="car"><span>🚗</span><b>訂車</b><small>接機・送機</small></button>
+        </div>`;
+      $('view').querySelectorAll('[data-to]').forEach(b => b.onclick = () => { if (b.dataset.mode) S.myMode = b.dataset.mode; go(b.dataset.to); });
       return;
     }
     if (p.regStatus === '辦卡中' && !S.reupload) { renderWaiting(); return; }
@@ -395,7 +408,7 @@
           </label>
           <input type="file" id="photo" accept="image/*" hidden>
           ${R.preview ? `<button class="link-btn" id="rephoto">重拍一張</button>` : ''}
-          ${R.docType === 'passport' ? `<div class="privacy">🔒 護照照片只用來代辦 INSPIRE 會員卡，存在小魏的私人雲端硬碟，不會公開；會員卡辦好後就會刪除。</div>` : ''}
+          ${R.docType === 'passport' ? `<div class="privacy">🔒 護照照片僅作申請會員卡之用，會員卡辦好就會移除。</div>` : ''}
           <label class="f req" for="nameZh">中文姓名</label>
           <input type="text" id="nameZh" autocomplete="name" value="${esc(R.nameZh)}" placeholder="例如 陳志明">
           <label class="f req" for="nameEn">英文姓名</label>
@@ -520,16 +533,19 @@
       } else go('reg');
       return;
     }
-    const items = S.me.rooms.map(x => Object.assign({ when: x.ci }, x)).concat(S.me.cars.map(x => Object.assign({ when: x.ftime }, x)));
-    const active = items.filter(x => x.status !== '已取消').sort((a, b) => a.when < b.when ? -1 : 1);
-    const cancelled = items.filter(x => x.status === '已取消');
-    if (!items.length) {
-      $('view').innerHTML = `<div class="empty"><b>目前沒有預約</b>需要安排住宿或接送，點下面就可以開始。
-        <div class="btns"><button class="btn" data-to="room">🏨 我要訂房</button><button class="btn ghost" data-to="car">🚗 我要訂車</button></div></div>`;
+    const B = splitBookings();
+    const mode = S.highlight && B.past.some(x => x.id === S.highlight) ? 'past' : (S.myMode || 'now');
+    S.myMode = mode;
+    const seg = `<div class="seg" id="myMode" style="margin-bottom:14px">
+      <button type="button" data-v="now" class="${mode === 'now' ? 'on' : ''}">當前預約（${B.now.length}）</button>
+      <button type="button" data-v="past" class="${mode === 'past' ? 'on' : ''}">過去預約（${B.past.length}）</button></div>`;
+    if (mode === 'now') {
+      $('view').innerHTML = seg + (B.now.length ? B.now.map(card).join('') : `<div class="empty"><b>目前沒有預約</b>需要安排住宿或接送，點下面就可以開始。
+        <div class="btns"><button class="btn" data-to="room">🏨 我要訂房</button><button class="btn ghost" data-to="car">🚗 我要訂車</button></div></div>`);
     } else {
-      $('view').innerHTML = active.map(card).join('') +
-        (cancelled.length ? `<div style="color:var(--mute);font-size:13px;margin:22px 0 10px">已取消</div>` + cancelled.map(card).join('') : '');
+      $('view').innerHTML = seg + (B.past.length ? B.past.map(card).join('') : `<div class="empty"><b>還沒有過去的預約</b>住過、接送過或取消的預約會顯示在這裡。</div>`);
     }
+    $('myMode').onclick = e => { const b = e.target.closest('button'); if (!b) return; S.myMode = b.dataset.v; renderMy(); };
     $('view').querySelectorAll('[data-to]').forEach(b => b.onclick = () => go(b.dataset.to));
     $('view').querySelectorAll('[data-cancel]').forEach(b => b.onclick = () => askCancel(b.dataset.cancel));
     $('view').querySelectorAll('[data-copy]').forEach(b => b.onclick = () => copy(b.dataset.copy));
@@ -538,6 +554,16 @@
       if (el) { el.classList.add('hl'); setTimeout(() => el.scrollIntoView({ block: 'center', behavior: 'smooth' }), 150); }
       S.highlight = '';
     }
+  }
+
+  /** 當前：還沒退房／還沒出發、沒取消；其他（住過、接送過、取消）都是過去 */
+  function splitBookings() {
+    const today = (S.me.cfg && S.me.cfg.today) || new Date().toISOString().slice(0, 10);
+    const items = S.me.rooms.map(x => Object.assign({ when: x.ci, end: x.co }, x))
+      .concat(S.me.cars.map(x => Object.assign({ when: x.ftime, end: String(x.ftime).slice(0, 10) }, x)));
+    const now = items.filter(x => x.status !== '已取消' && x.end >= today).sort((a, b) => a.when < b.when ? -1 : 1);
+    const past = items.filter(x => !(x.status !== '已取消' && x.end >= today)).sort((a, b) => a.when < b.when ? 1 : -1);
+    return { now, past };
   }
 
   function chip(st) {

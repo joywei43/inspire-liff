@@ -1257,12 +1257,12 @@ function handleApi_(body) {
 function meResponse_(uid, extra) {
   const c = findRow_(SHEETS.CUST, 'LINE userId', uid).data;
   const today = todayYmd_();
-  const recent = addDays_(today, -7);
+  const since = addDays_(today, -400);   // 過去預約：保留一年多
   const rooms = readRows_(SHEETS.ROOM).filter(function (r) {
-    return r['LINE userId'] === uid && r['退房日期'] >= (r['狀態'] === ST.CANCELLED ? today : recent);
+    return r['LINE userId'] === uid && r['退房日期'] >= since;
   }).map(publicRoom_);
   const cars = readRows_(SHEETS.CAR).filter(function (r) {
-    return r['LINE userId'] === uid && r['航班時間'].slice(0, 10) >= (r['狀態'] === ST.CANCELLED ? today : recent);
+    return r['LINE userId'] === uid && r['航班時間'].slice(0, 10) >= since;
   }).map(publicCar_);
   return Object.assign({
     ok: true,
