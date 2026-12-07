@@ -354,7 +354,7 @@ function handleCustomer_(ev) {
   if (!uid) return;
 
   if (ev.type === 'unfollow') { setCustomerStatus_(uid, '已封鎖'); return; }
-  if (ev.type !== 'follow' && ev.type !== 'message') return;
+  if (ev.type !== 'follow' && ev.type !== 'message' && ev.type !== 'postback') return;
 
   const cust = upsertCustomer_(uid);
   if (!cust) return;
@@ -362,20 +362,71 @@ function handleCustomer_(ev) {
   const reg = isRegistered_(cust);
   const waiting = cust['登記狀態'] === REG.WAIT_BIND || cust['登記狀態'] === REG.APPLYING;
   const needReg = function () {
-    return linkText_(waiting ? '小魏正在幫您' + (cust['登記狀態'] === REG.APPLYING ? '辦會員卡' : '綁定會員卡') + '，好了會馬上通知您 🙏'
-      : '預約前請先拍會員卡完成登記（只需要一次）👇', [[waiting ? '📋 查看進度' : '📷 拍會員卡登記', waiting ? 'my' : 'reg']], uid);
+    if (cust['登記狀態'] === REG.APPLYING) return linkText_('小魏正在幫您辦會員卡，好了會馬上通知您 🙏', [['📋 查看進度', 'my']], uid);
+    return linkText_('預約前請先綁定會員卡（只需要一次）：\n直接在這裡輸入您的 INSPIRE 會員卡號就可以 😊\n\n還沒有會員卡？點下方「申請會員卡」。', [['📘 申請會員卡', 'reg']], uid);
   };
+  const askMid = function (lead) {
+    return linkText_((lead ? lead + '\n\n' : '') + '請直接輸入您的 INSPIRE 會員卡號（例如 80018959），馬上就能綁定 LINE、開始訂房訂車 😊\n\n還沒有會員卡？點下方「申請會員卡」，上傳護照小魏幫您辦。',
+      [['📘 申請會員卡', 'reg']], uid);
+  };
+  const qr = function (text, items) {
+    return { type: 'text', text: text, quickReply: { items: items.map(function (b) {
+      return { type: 'action', action: { type: 'postback', label: b[0], data: b[1], displayText: b[0] } };
+    }) } };
+  };
+  const tryBind = function (mid, nameEn) {
+    try {
+      const r = selfBind_(uid, mid, nameEn);
+      clearState_('c', uid);
+      reply([menuText_(r.msg, uid)]);
+    } catch (err) { reply([text_('⚠ ' + err.message)]); }
+  };
+
+  // 客人按「是我本人／不是」
+  if (ev.type === 'postback') {
+    if (reg) { reply([menuText_('您已經綁定會員卡了，需要訂房、訂車點下面就可以 👇', uid)]); return; }
+    const pb = parseQS_(ev.postback.data);
+    const st = loadState_('c', uid);
+    if (pb.a === 'sbok' && st && st.await === 'sbok' && st.mid === pb.m) { tryBind(pb.m, ''); return; }
+    if (pb.a === 'sbno') { clearState_('c', uid); reply([text_('好的，請再輸入一次會員卡號；如果卡號沒錯但姓名不對，請直接留言給小魏 🙏')]); return; }
+    return;
+  }
 
   if (ev.type === 'follow') {
     reply([reg
       ? menuText_('歡迎回來，' + cust['中文姓名'] + '！需要訂房、訂車，或查看預約，點下面的按鈕就可以 👇', uid)
-      : linkText_('歡迎加入 ' + CFG.ACCOUNT_NAME + '！\n我是 INSPIRE 度假村的台灣貴賓專屬公關小魏 😊\n\n第一步：請拍一張您的 INSPIRE 會員卡，小魏幫您綁定到 LINE。\n還沒有會員卡？上傳護照，小魏幫您辦！',
-          [['📷 拍會員卡登記', 'reg']], uid)]);
+      : askMid('歡迎加入 ' + CFG.ACCOUNT_NAME + '！\n我是 INSPIRE 度假村的台灣貴賓專屬公關小魏 😊')]);
     return;
   }
 
   const txt = ev.message && ev.message.type === 'text' ? String(ev.message.text || '').trim() : '';
   if (!txt) return;
+
+  // 還沒綁定：輸入會員卡號 → 確認姓名 → 綁定
+  if (!reg) {
+    const st = loadState_('c', uid);
+    if (st && st.await === 'sbname' && !/^\d[\d\s-]{4,}$/.test(txt)) {
+      if (/^[A-Za-z][A-Za-z ,.'-]{1,59}$/.test(txt)) { tryBind(st.mid, txt); return; }
+      reply([text_('請輸入護照上的英文姓名，例如 TAI CHIN MAN（或重新輸入會員卡號）。')]);
+      return;
+    }
+    if (/^\d[\d\s-]{4,14}$/.test(txt)) {
+      try {
+        selfBindTry_(uid);
+        const L = selfBindLookup_(uid, txt);
+        if (L.status === 'taken') { reply([text_('這個會員卡號已經綁定在其他 LINE 帳號，請直接留言給小魏處理 🙏')]); return; }
+        if (L.status === 'found') {
+          saveState_('c', uid, { await: 'sbok', mid: L.mid });
+          reply([qr('會員卡號 ' + L.mid + '\n姓名：' + L.masked + '\n\n請問是您本人嗎？', [['是我本人', 'a=sbok&m=' + L.mid], ['不是', 'a=sbno']])]);
+          return;
+        }
+        saveState_('c', uid, { await: 'sbname', mid: L.mid });
+        reply([text_('會員卡號 ' + L.mid + '\n請再輸入您護照上的英文姓名（例如 TAI CHIN MAN），就完成綁定了。')]);
+      } catch (err) { reply([text_('⚠ ' + err.message)]); }
+      return;
+    }
+  }
+
   if (KW.event.test(txt)) { reply(eventMessages_(uid)); return; }
   if (KW.about.test(txt)) { reply([menuText_(aboutText_(), uid)]); return; }
   if (KW.reg.test(txt)) { reply([reg ? linkText_('點下方按鈕查看會員資料 👇', [['🪪 會員資料', 'reg']], uid) : needReg()]); return; }
@@ -526,7 +577,7 @@ function eventListText_() {
 function aboutText_() {
   return '您好！我是 INSPIRE 度假村（韓國仁川）台灣貴賓專屬公關小魏 JOY 😊\n\n' +
     '在這個帳號，您可以：\n' +
-    '🪪 我的會員：拍會員卡綁定 LINE；還沒有卡，上傳護照小魏幫您辦\n' +
+    '🪪 我的會員：輸入會員卡號就能綁定 LINE；還沒有卡，上傳護照小魏幫您辦\n' +
     '🎉 最新活動：演唱會、VIP 活動海報\n' +
     '🏨 我要訂房：輝映樓・海洋樓各房型，訂好後會收到訂房代號\n' +
     '🚗 我要訂車：機場接機・送機，安排好會通知您\n' +
@@ -765,10 +816,10 @@ function notifyStaffReg_(c) {
 }
 
 /** 綁定會員卡號（小幫手、網頁共用） */
-function bindMember_(uid, memberId, staffName) {
+function bindMember_(uid, memberId, staffName, quiet) {
+  let c, row;
   memberId = String(memberId || '').replace(/\s/g, '').toUpperCase();
   if (!/^[A-Z0-9-]{3,30}$/.test(memberId)) return { ok: false, msg: '會員卡號只能有英文字母和數字，請再確認一次。' };
-  let c, row;
   const err = withLock_(function () {
     const found = findRow_(SHEETS.CUST, 'LINE userId', uid);
     if (!found) return '找不到這位客人。';
@@ -783,6 +834,7 @@ function bindMember_(uid, memberId, staffName) {
   });
   if (err) return { ok: false, msg: err };
   mergePreMember_(uid, memberId, row, c);
+  c = (findRow_(SHEETS.CUST, 'LINE userId', uid) || { data: c }).data;
 
   // 護照只用來代辦會員卡，綁定後移到垃圾桶
   if (c['證件類型'] === DOC.passport && CFG.TRASH_PASSPORT_AFTER_BIND && c['證件檔案ID']) {
@@ -792,13 +844,64 @@ function bindMember_(uid, memberId, staffName) {
   const applied = c['證件類型'] === DOC.passport;
   const pre = attachPreBookings_(uid, memberId, c);
   const text = (applied ? '🎉 您的 INSPIRE 會員卡辦好了！' : '✅ 會員卡綁定完成！') +
-    '\n\n' + c['中文姓名'] + ' ' + c['英文姓名'] + '\n會員卡號：' + memberId +
+    '\n\n' + [c['中文姓名'], c['英文姓名']].filter(Boolean).join(' ') + '\n會員卡號：' + memberId +
     (pre ? '\n\n📋 小魏已經幫您安排好 ' + pre + ' 筆預約，點「我的預約」就能查看。' : '') +
     '\n\n現在可以直接在 LINE 裡訂房、訂車了 👇';
+  if (quiet) return { ok: true, msg: text, pre: pre };
   const res = push_('c', uid, [menuText_(text, uid)]);
   const who = c['中文姓名'] + '（' + memberId + '）';
   if (!res.ok) return { ok: true, msg: '✅ 已綁定 ' + who + '，但通知客人失敗：' + res.error };
   return { ok: true, msg: '✅ 已綁定 ' + who + '，也通知客人了。' + (pre ? '\n已帶入先建立的 ' + pre + ' 筆預約。' : '') + (applied && CFG.TRASH_PASSPORT_AFTER_BIND ? '\n護照照片已刪除。' : '') };
+}
+
+/* ============================================================
+ * 客人自助綁定：加好友後直接輸入會員卡號 → 確認姓名 → 綁定
+ * ============================================================ */
+function normMid_(s) { return String(s || '').replace(/[\s-]/g, '').toUpperCase(); }
+/** 只露出姓氏和名字首字母：TAI CHIN MAN → TAI C*** M***；邵美影 → 邵**  */
+function maskName_(en, zh) {
+  en = String(en || '').trim(); zh = String(zh || '').trim();
+  if (en) { const p = en.split(/\s+/); return [p[0]].concat(p.slice(1).map(function (w) { return w.charAt(0) + '***'; })).join(' '); }
+  if (zh) return zh.charAt(0) + new Array(zh.length).join('*');
+  return '';
+}
+/** 防止一直猜卡號：每個 LINE 帳號 6 小時內最多試 8 次 */
+function selfBindTry_(uid) {
+  const cache = CacheService.getScriptCache(), k = 'sb:' + uid;
+  const n = Number(cache.get(k) || 0) + 1;
+  cache.put(k, String(n), 6 * 3600);
+  if (n > 8) throw new Error('輸入太多次了，請稍後再試，或直接留言給小魏 🙏');
+}
+/** 查卡號：found（名單裡有，回傳遮過的姓名）／new（名單沒有，要問英文姓名）／taken（已綁別人）／mine（已綁自己） */
+function selfBindLookup_(uid, mid) {
+  mid = normMid_(mid);
+  if (!/^\d{8}$/.test(mid)) throw new Error('會員卡號是 8 位數字，請再確認一次（例如 80018959）。');
+  const rows = readRows_(SHEETS.CUST).filter(function (r) { return r['會員ID'] === mid; });
+  const bound = rows.filter(function (r) { return r['登記狀態'] === REG.BOUND && r['LINE userId']; })[0];
+  if (bound) return { status: bound['LINE userId'] === uid ? 'mine' : 'taken', mid: mid };
+  const known = rows.filter(function (r) { return r['英文姓名'] || r['中文姓名']; })[0];
+  if (known) return { status: 'found', mid: mid, masked: maskName_(known['英文姓名'], known['中文姓名']) };
+  return { status: 'new', mid: mid };
+}
+/** 綁定（found 直接綁；new 需要英文姓名）。回傳歡迎文字，並通知小魏 */
+function selfBind_(uid, mid, nameEn) {
+  const L = selfBindLookup_(uid, mid);
+  if (L.status === 'taken') throw new Error('這個會員卡號已經綁定在其他 LINE 帳號，請直接留言給小魏處理 🙏');
+  if (L.status === 'mine') return { ok: true, msg: '您已經綁定 ' + L.mid + ' 了 😊' };
+  const f = findRow_(SHEETS.CUST, 'LINE userId', uid);
+  if (!f) throw new Error('請先把「' + CFG.ACCOUNT_NAME + '」加為好友。');
+  if (L.status === 'new') {
+    const en = normEn_(nameEn);
+    if (!/^[A-Z][A-Z '-]{1,59}$/.test(en)) throw new Error('請輸入護照上的英文姓名，例如 TAI CHIN MAN。');
+    setCells_(SHEETS.CUST, f.row, { '英文姓名': en });
+  }
+  const r = bindMember_(uid, L.mid, '客人自助', true);
+  if (!r.ok) throw new Error(r.msg);
+  const c = findRow_(SHEETS.CUST, 'LINE userId', uid).data;
+  pushStaff_('🪪 客人自助綁定' + (L.status === 'new' ? '（不在名單裡，新會員）' : '') + '\n' + L.mid + ' ' + [c['中文姓名'], c['英文姓名']].filter(Boolean).join(' ') +
+    '\nLINE：' + (c['LINE名稱'] || '-') + (r.pre ? '\n已帶入 ' + r.pre + ' 筆預約' : '') + '\n\n不是本人的話，到後台「會員」改會員ID 或解除。');
+  log_('會員登記', '客人自助綁定 ' + L.mid + '（' + (c['LINE名稱'] || uid) + '）' + (L.status === 'new' ? '・名單外' : ''));
+  return r;
 }
 
 /** 照片不清楚等，請客人重新上傳 */
@@ -1112,6 +1215,17 @@ function handleApi_(body) {
     if (!cust) return { ok: false, error: '請先把「' + CFG.ACCOUNT_NAME + '」加為好友，再打開這個頁面。', notFriend: true };
 
     if (action === 'me') return meResponse_(uid);
+    if (action === 'bindself') {
+      if (!d.confirm) {
+        selfBindTry_(uid);
+        const L = selfBindLookup_(uid, d.memberId);
+        if (L.status === 'taken') return { ok: false, error: '這個會員卡號已經綁定在其他 LINE 帳號，請直接留言給小魏處理。' };
+        if (L.status === 'found') return { ok: true, confirm: true, memberId: L.mid, masked: L.masked };
+        if (L.status === 'new' && !d.nameEn) return { ok: true, needName: true, memberId: L.mid };
+      }
+      const r = selfBind_(uid, d.memberId, d.nameEn || '');
+      return meResponse_(uid, { msg: '綁定完成', bound: true, pre: r.pre || 0 });
+    }
     if (action === 'register') {
       const st = submitRegistration_(uid, validateRegistration_(d));
       return meResponse_(uid, { msg: st === REG.APPLYING ? '已收到護照照片' : '已收到會員卡照片' });

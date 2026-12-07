@@ -302,7 +302,7 @@
   }
 
   /* ---------- 頁面切換 ---------- */
-  const waitingReg = () => ['待綁定', '辦卡中'].includes(S.me.profile.regStatus);
+  const waitingReg = () => S.me.profile.regStatus === '辦卡中';
   function go(page, opts) {
     // 還沒上傳證件 → 一律先登記；已上傳在等綁定 → 可以看預約頁，訂房訂車先擋住
     if (!S.me.profile.registered && !waitingReg() && page !== 'reg') page = 'reg';
@@ -372,19 +372,20 @@
         <p class="sub" style="margin:14px 0 0">會員卡已綁定這個 LINE 帳號。資料要修改，請直接在聊天室傳訊息給小魏。</p></div>`;
       return;
     }
-    if (waitingReg() && !S.reupload) { renderWaiting(); return; }
+    if (p.regStatus === '辦卡中' && !S.reupload) { renderWaiting(); return; }
+    if (!S.passport) { renderBind(); return; }
 
     S.reg = S.reg || { nameZh: p.nameZh || '', nameEn: p.nameEn || '', docType: '', image: '', preview: '' };
     const R = S.reg;
     const doc = R.docType === 'passport' ? '護照' : '會員卡';
     $('view').innerHTML = `
       ${p.rejected ? `<div class="err">⚠ 小魏請您重新上傳：${esc(p.rejected)}</div>` : ''}
-      ${!p.rejected && !S.reupload ? `<div class="card" style="background:var(--gold-soft);border-color:#EADFC8"><h3>歡迎 👋</h3><p class="sub" style="margin:0">我是 INSPIRE 度假村的台灣貴賓專屬公關小魏。拍一張會員卡，我幫您綁定到 LINE，之後就能直接在這裡訂房、訂車。</p></div>` : ''}
+      ${!p.rejected && !S.reupload ? `<div class="card" style="background:var(--gold-soft);border-color:#EADFC8"><h3>歡迎 👋</h3><p class="sub" style="margin:0">我是 INSPIRE 度假村的台灣貴賓專屬公關小魏。還沒有會員卡的話，上傳護照我幫您辦，辦好就能直接在這裡訂房、訂車。</p></div>` : ''}
       <div class="card">
         <div id="err"></div>
         <label class="f first req">您有 INSPIRE 會員卡嗎？</label>
         <div class="choice">
-          <button type="button" data-v="card" class="${R.docType === 'card' ? 'on' : ''}"><span>🪪</span><b>我有會員卡</b><small>拍會員卡，小魏幫您綁定</small></button>
+          <button type="button" data-v="card" class="${R.docType === 'card' ? 'on' : ''}"><span>🪪</span><b>我有會員卡</b><small>輸入卡號，馬上綁定</small></button>
           <button type="button" data-v="passport" class="${R.docType === 'passport' ? 'on' : ''}"><span>📘</span><b>還沒有</b><small>上傳護照，小魏幫您辦</small></button>
         </div>
         <div id="regRest" ${R.docType ? '' : 'hidden'}>
@@ -404,6 +405,7 @@
       </div>`;
     $('view').querySelector('.choice').onclick = e => {
       const btn = e.target.closest('button'); if (!btn) return;
+      if (btn.dataset.v === 'card') { S.passport = false; renderReg(); return; }
       if (R.docType !== btn.dataset.v) { R.docType = btn.dataset.v; R.image = ''; R.preview = ''; }
       renderReg();
     };
@@ -422,6 +424,59 @@
     ['nameZh', 'nameEn'].forEach(id => $(id).addEventListener('input', sync));
     sync();
   }
+
+  /* ---------- 輸入會員卡號直接綁定 ---------- */
+  function renderBind() {
+    const B = S.bind = S.bind || { mid: '', nameEn: '', step: 'mid', masked: '' };
+    const p = S.me.profile;
+    $('view').innerHTML = `
+      <div class="card" style="background:var(--gold-soft);border-color:#EADFC8"><h3>歡迎 👋</h3><p class="sub" style="margin:0">輸入您的 INSPIRE 會員卡號，馬上就能綁定 LINE，之後直接在這裡訂房、訂車。</p></div>
+      <div class="card">
+        <div id="err"></div>
+        ${B.step === 'confirm' ? `
+          <label class="f first">請確認是您本人</label>
+          <div class="member-card"><div class="brand-l gold-t"><b>INSPIRE</b> REWARDS</div><div class="num">${esc(B.mid)}</div><div class="nm">${esc(B.masked)}</div></div>
+          <button class="link-btn" id="bk">不是我，重新輸入</button>` : `
+          <label class="f first req" for="mid">會員卡號</label>
+          <input type="text" id="mid" inputmode="numeric" autocomplete="off" value="${esc(B.mid)}" placeholder="例如 80018959" ${B.step === 'name' ? 'readonly' : ''}>
+          ${B.step === 'name' ? `
+            <label class="f req" for="nameEn">英文姓名（同護照）</label>
+            <input type="text" id="nameEn" class="upper" autocomplete="off" value="${esc(B.nameEn)}" placeholder="TAI CHIN MAN">
+            <button class="link-btn" id="bk">卡號打錯了，重新輸入</button>` : ''}`}
+      </div>
+      <div class="card"><p class="sub" style="margin:0">還沒有會員卡？<button class="link-btn" id="toPass" style="display:inline;padding:0">上傳護照，小魏幫您辦 →</button></p></div>`;
+    $('toPass').onclick = () => { S.passport = true; S.reg = null; renderReg(); setTimeout(() => { const b = document.querySelector('.choice [data-v="passport"]'); if (b) b.click(); }, 0); };
+    const bk = $('bk'); if (bk) bk.onclick = () => { S.bind = { mid: B.mid, nameEn: '', step: 'mid', masked: '' }; renderBind(); };
+    const sync = () => {
+      if (B.step === 'confirm') { setBar('是我本人，綁定', true, () => doBind(true)); return; }
+      B.mid = $('mid').value.replace(/[\s-]/g, '').toUpperCase();
+      if (B.step === 'name') { B.nameEn = $('nameEn').value.trim().replace(/\s+/g, ' ').toUpperCase(); setBar('綁定', /^[A-Z][A-Z ,.'-]{1,59}$/.test(B.nameEn), () => doBind(false)); return; }
+      setBar('下一步', /^\d{8}$/.test(B.mid), () => doBind(false));
+    };
+    if ($('mid')) $('mid').addEventListener('input', sync);
+    if ($('nameEn')) $('nameEn').addEventListener('input', sync);
+    sync();
+  }
+  async function doBind(confirmed) {
+    const B = S.bind;
+    S.busy = true; setBar($('submit').textContent, false, null); $('submit').textContent = '處理中…';
+    try {
+      const r = await api('bindself', { memberId: B.mid, nameEn: B.nameEn, confirm: confirmed || B.step === 'name' });
+      S.busy = false;
+      if (!r.ok) throw new Error(r.error || '綁定失敗');
+      if (r.confirm) { B.step = 'confirm'; B.masked = r.masked; renderBind(); return; }
+      if (r.needName) { B.step = 'name'; renderBind(); return; }
+      applyMe(r); S.bind = null;
+      center('<div class="icon">✓</div>', '會員卡綁定完成', (r.pre ? '小魏已經幫您安排好 ' + r.pre + ' 筆預約，點「我的預約」就能查看。<br>' : '') + '現在可以直接訂房、訂車了。',
+        `<div class="btns"><button class="btn" data-to="room">🏨 我要訂房</button><button class="btn ghost" data-to="my">📋 我的預約</button></div>`);
+      document.querySelectorAll('[data-to]').forEach(b => b.onclick = () => go(b.dataset.to));
+    } catch (e) {
+      S.busy = false;
+      $('err').innerHTML = `<div class="err">${esc(e.message)}</div>`;
+      renderBindBar();
+    }
+  }
+  function renderBindBar() { const B = S.bind; if (!B) return; if (B.step === 'confirm') setBar('是我本人，綁定', true, () => doBind(true)); else setBar(B.step === 'name' ? '綁定' : '下一步', true, () => doBind(false)); }
 
   /** 照片縮到長邊 1600px、轉 JPEG，上傳比較快 */
   function shrink(file) {
@@ -459,8 +514,10 @@
   function renderMy() {
     setBar('');
     if (!S.me.profile.registered) {
-      $('view').innerHTML = waitingCard(false) + `<div class="empty" style="padding-top:8px">綁定完成後，您的訂房和接送會顯示在這裡。</div>`;
-      $('reup').onclick = () => { S.reupload = true; go('reg'); };
+      if (S.me.profile.regStatus === '辦卡中') {
+        $('view').innerHTML = waitingCard(false) + `<div class="empty" style="padding-top:8px">綁定完成後，您的訂房和接送會顯示在這裡。</div>`;
+        $('reup').onclick = () => { S.reupload = true; S.passport = true; go('reg'); };
+      } else go('reg');
       return;
     }
     const items = S.me.rooms.map(x => Object.assign({ when: x.ci }, x)).concat(S.me.cars.map(x => Object.assign({ when: x.ftime }, x)));
@@ -790,6 +847,12 @@
   async function demoApi(action, data) {
     await new Promise(r => setTimeout(r, 250));
     const out = extra => { const o = Object.assign({ ok: true }, JSON.parse(JSON.stringify(D)), extra || {}); if (!o.profile.registered) { o.rooms = []; o.cars = []; } return o; };
+    if (action === 'bindself') {
+      if (!data.confirm && data.memberId === '80018959') return { ok: true, confirm: true, memberId: data.memberId, masked: 'TAI C*** M***' };
+      if (!data.confirm && !data.nameEn) return { ok: true, needName: true, memberId: data.memberId };
+      Object.assign(D.profile, { registered: true, regStatus: '已綁定', memberId: data.memberId, nameEn: data.nameEn || 'TAI CHIN MAN' });
+      return out({ bound: true, pre: 1 });
+    }
     if (action === 'register') { Object.assign(D.profile, { nameZh: data.nameZh, nameEn: data.nameEn, regStatus: data.docType === 'passport' ? '辦卡中' : '待綁定', docType: data.docType === 'passport' ? '護照' : '會員卡', rejected: '' }); return out(); }
     if (action === 'room') { const id = 'R' + String(seq++).padStart(4, '0'); D.rooms.push(Object.assign({ kind: 'room', id, status: '待處理', code: '', nameZh: D.profile.nameZh, nameEn: D.profile.nameEn, memberId: D.profile.memberId }, data)); return out({ created: id }); }
     if (action === 'car') { const id = 'C' + String(seq++).padStart(4, '0'); D.cars.push(Object.assign({ kind: 'car', id, status: '待安排', nameZh: D.profile.nameZh, nameEn: D.profile.nameEn }, data)); return out({ created: id }); }
